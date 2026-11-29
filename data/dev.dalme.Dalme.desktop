@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Dalme
+GenericName=Game Clipper
+Comment=Save the last moments of your game with a hotkey, then trim and share
+Exec=dalme
+Icon=dev.dalme.Dalme
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+Keywords=clip;replay;record;shadowplay;instant replay;screen recorder;medal;
+StartupNotify=true
+SingleMainWindow=true
+X-GNOME-UsesNotifications=true
+Actions=save-clip;
+
+[Desktop Action save-clip]
+Name=Save Clip
+Exec=dalme save

@@ -1,0 +1,25 @@
+# Build from a checkout:  cd packaging && makepkg -si
+pkgname=dalme
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Instant replay game clipping for Linux: save the last moments with a hotkey, trim and share"
+arch=('any')
+license=('MIT')
+depends=('python' 'python-gobject' 'gtk4' 'libadwaita' 'gpu-screen-recorder' 'ffmpeg'
+         'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-libav')
+optdepends=('sound-theme-freedesktop: sound when a clip is saved')
+source=()
+
+package() {
+    local src="$startdir/.."
+    install -d "$pkgdir/usr/lib/dalme"
+    cp -r "$src/dalme" "$pkgdir/usr/lib/dalme/"
+    find "$pkgdir/usr/lib/dalme" -name __pycache__ -prune -exec rm -rf {} +
+    python -m compileall -q "$pkgdir/usr/lib/dalme"
+    install -Dm755 "$src/bin/dalme" "$pkgdir/usr/bin/dalme"
+    install -Dm644 "$src/data/dev.dalme.Dalme.desktop" \
+        "$pkgdir/usr/share/applications/dev.dalme.Dalme.desktop"
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" \
+        "$src"/data/icons/hicolor/scalable/apps/*.svg
+    install -Dm644 "$src/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
