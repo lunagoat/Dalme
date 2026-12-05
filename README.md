@@ -35,7 +35,9 @@ curl -fsSL https://raw.githubusercontent.com/lunagoat/Dalme/main/install.sh | ba
 - **Hotkeys**: F8 saves a clip, Alt+F8 starts or stops a full recording. They
   work while a fullscreen game has focus.
 - **Knows your game**: detects Steam (native and Proton), Wine, Lutris and
-  Heroic games, then names clips and sorts them into a folder per game.
+  Heroic games, plus custom per-window/per-app folder rules (e.g. map a capture
+  window, emulator, or native app to a folder name), then names clips and sorts
+  them into a folder per game.
 - **Records the right monitor**: with several screens, it records the one
   you're playing on.
 - **Only while gaming** (optional): the buffer starts when a game launches and

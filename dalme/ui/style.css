@@ -36,3 +36,23 @@ gridview.clip-grid > child { border-radius: 14px; padding: 0; }
 .video-frame > video, .clip-video { border-radius: 12px; background: black; }
 
 .hotkey-code { font-family: monospace; font-size: 0.9em; }
+
+.source-badge {
+  font-size: 0.78em;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: alpha(currentColor, 0.1);
+  color: alpha(currentColor, 0.78);
+}
+.source-badge.open {
+  background: alpha(@success_bg_color, 0.22);
+  color: var(--success-color, @success_bg_color);
+}
+.source-badge.recent {
+  background: alpha(@accent_bg_color, 0.18);
+  color: var(--accent-color, @accent_bg_color);
+}
+.match-live-ok {
+  color: var(--success-color, @success_bg_color);
+}

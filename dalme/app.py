@@ -72,7 +72,8 @@ class DalmeApp(Adw.Application):
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-        for name, fn in [("settings", self._show_settings), ("about", self._show_about),
+        for name, fn in [("settings", self._show_settings), ("folder-rules", self._show_folder_rules),
+                         ("about", self._show_about),
                          ("quit", lambda: self.quit_app()), ("show", self.show_window),
                          ("open-folder", self._open_folder), ("rescan", self.rescan),
                          ("save-clip", lambda: self.recorder.save_clip())]:
@@ -219,10 +220,13 @@ class DalmeApp(Adw.Application):
                                      f"Press {key} to save a clip." if key else
                                      "The replay buffer keeps running in the background.")
 
-    def _show_settings(self) -> None:
+    def _show_settings(self, initial_page: str | None = None) -> None:
         self.show_window()
         from .ui.settings import SettingsDialog
-        SettingsDialog(self).present(self.window)
+        SettingsDialog(self, initial_page=initial_page).present(self.window)
+
+    def _show_folder_rules(self) -> None:
+        self._show_settings(initial_page="folders")
 
     def _show_about(self) -> None:
         self.show_window()

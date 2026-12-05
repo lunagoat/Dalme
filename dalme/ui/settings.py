@@ -5,23 +5,30 @@ import os
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from .. import autostart
+from .. import autostart, rules
 from ..config import (BUFFER_CHOICES, CODEC_CHOICES, FPS_CHOICES, MODE_CHOICES,
                       QUALITY_CHOICES, RESOLUTION_CHOICES)
 from ..hotkeys import Hotkeys
 from ..recorder import list_capture_options
+from .folder_rules import FolderRulesSection
 
 
 class SettingsDialog(Adw.PreferencesDialog):
-    def __init__(self, app) -> None:
+    def __init__(self, app, initial_page: str | None = None) -> None:
         super().__init__(title="Settings", search_enabled=False)
         self.app = app
         self.config = app.config
+        self._folders = FolderRulesSection(self, app)
         self.add(self._recording_page())
+        self.add(self._folders.page)
         general = self._general_page()
         self.add(general)
-        if os.environ.get("DALME_SETTINGS_PAGE") == "general":  # for screenshots/tests
+
+        target = initial_page or os.environ.get("DALME_SETTINGS_PAGE")
+        if target == "general":
             self.set_visible_page(general)
+        elif target == "folders":
+            self.set_visible_page(self._folders.page)
 
     # -- helpers -----------------------------------------------------------------
     def _combo(self, title: str, key: str, choices: list, subtitle: str = "") -> Adw.ComboRow:
@@ -54,7 +61,7 @@ class SettingsDialog(Adw.PreferencesDialog):
                                  description="Dalme keeps the last moments of your screen in "
                                              "memory and saves them when you press the clip key.")
         g.add(self._combo("Record", "mode", MODE_CHOICES,
-                          "“During games” starts the buffer when a Steam, Proton, Wine, Lutris or Heroic game runs"))
+                          "“During games” starts the buffer when a Steam, Proton, Wine, Lutris, Heroic game or folder rule runs"))
         g.add(self._combo("Clip length", "buffer_seconds",
                           [(s, f"{s} seconds" if s < 120 else f"{s // 60} minutes") for s in BUFFER_CHOICES]))
         g.add(self._combo("Screen", "capture", list_capture_options()))
@@ -124,7 +131,23 @@ class SettingsDialog(Adw.PreferencesDialog):
         pick.connect("clicked", lambda *_: self._choose_folder(folder))
         folder.add_suffix(pick)
         g.add(folder)
-        g.add(self._switch("Sort clips into game folders", "organize_by_game"))
+        self._org_switch = self._switch("Sort clips into game folders", "organize_by_game",
+                                        on_change=lambda _active: self._folders.sync_organize_banner())
+        g.add(self._org_switch)
+        rules_row = Adw.ActionRow(title="Custom folder names", activatable=True)
+        rules_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+
+        def update_rules_sub(*_args):
+            n = len(rules.normalized_rules(self.config["window_rules"]))
+            rules_row.set_subtitle(
+                f"{n} rule{'s' if n != 1 else ''} configured" if n
+                else "Name folders per window or app")
+        update_rules_sub()
+        self._rules_row_updater = update_rules_sub
+        self.config.connect(self._on_cfg)
+        self.connect("closed", self._on_closed)
+        rules_row.connect("activated", lambda *_: self.set_visible_page(self._folders.page))
+        g.add(rules_row)
         g.add(self._combo("Share size limit", "discord_size_mb",
                           [(10, "10 MB (Discord free)"), (25, "25 MB"), (50, "50 MB (Discord Nitro Basic)"),
                            (100, "100 MB"), (500, "500 MB (Discord Nitro)")],
@@ -162,3 +185,17 @@ class SettingsDialog(Adw.PreferencesDialog):
                 row.set_subtitle(f.get_path())
                 self.app.on_clips_dir_changed()
         dialog.select_folder(self.get_root(), None, done)
+
+    def _on_cfg(self, key: str, value) -> None:
+        if key == "window_rules" and hasattr(self, "_rules_row_updater"):
+            self._rules_row_updater()
+        elif key == "organize_by_game" and hasattr(self, "_org_switch"):
+            if self._org_switch.get_active() != bool(value):
+                self._org_switch.set_active(bool(value))
+            self._folders.sync_organize_banner()
+
+    def _on_closed(self, *_args) -> None:
+        try:
+            self.config._listeners.remove(self._on_cfg)
+        except ValueError:
+            pass

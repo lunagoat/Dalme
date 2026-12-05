@@ -75,6 +75,7 @@ class MainWindow(Adw.ApplicationWindow):
         section.append("Rescan Clips Folder", "app.rescan")
         menu.append_section(None, section)
         section = Gio.Menu()
+        section.append("Folder Rules…", "app.folder-rules")
         section.append("Settings", "app.settings")
         section.append("About Dalme", "app.about")
         section.append("Quit Dalme", "app.quit")

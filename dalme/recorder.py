@@ -177,14 +177,22 @@ class Recorder(GObject.Object):
             self.emit("save-failed", self._why_not_running())
             return
         if not self.recording:
-            def started(reply):
-                if reply.get("result") == "ok":
-                    self.recording = True
-                    self._record_game = self.current_game or games.detect_game()
-                    self.emit("recording-changed", True)
-                else:
-                    self.emit("save-failed", f"Couldn't start recording: {reply.get('data')}")
-            self._ipc_async({"name": "start-replay-recording"}, started)
+            rules = list(self.config["window_rules"] or [])
+
+            def run_start():
+                detected = games.detect_game(rules) or self.current_game
+                reply = self._ipc({"name": "start-replay-recording"})
+
+                def done():
+                    if reply.get("result") == "ok":
+                        self.recording = True
+                        self._record_game = detected
+                        self.emit("recording-changed", True)
+                    else:
+                        self.emit("save-failed", f"Couldn't start recording: {reply.get('data')}")
+                    return False
+                GLib.idle_add(done)
+            threading.Thread(target=run_start, daemon=True).start()
         else:
             game = getattr(self, "_record_game", None)
 
@@ -421,8 +429,8 @@ class Recorder(GObject.Object):
         threading.Thread(target=run, daemon=True).start()
 
     def _save_worker(self, request: dict, game, pressed_at: float) -> None:
-        # Which game is it? Decide right away, while it's still running.
-        game = game or games.detect_game()
+        # Which game/window is it? Decide right away, while it's still focused/running.
+        game = games.detect_game(self.config["window_rules"]) or game
         reply = self._ipc(request)
         if reply.get("result") == "ok" and reply.get("data"):
             self._finish_clip(Path(reply["data"]), game, pressed_at, "Clip")
@@ -465,9 +473,13 @@ class Recorder(GObject.Object):
             self._game_poll_id = 0
 
     def _poll_game(self):
+        rules = list(self.config["window_rules"] or [])
+
         def work():
-            g = games.detect_game()
-            out = desktop.active_output() if g and self.config["capture"] == "auto" else None
+            g = games.detect_game(rules)
+            out = None
+            if g and self.config["capture"] == "auto":
+                out = g.monitor or desktop.active_output()
             GLib.idle_add(lambda: self._on_game(g, out) and False)
         threading.Thread(target=work, daemon=True).start()
         return True
@@ -522,6 +534,9 @@ class Recorder(GObject.Object):
                      "separate_audio_tracks", "clips_dir"}
 
     def _on_config_changed(self, key, value) -> None:
+        if key == "window_rules" and self._enabled:
+            self._poll_game()
+            return
         if key == "mode" and self._enabled:
             self.disable()
             self.current_game = None

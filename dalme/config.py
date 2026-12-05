@@ -5,6 +5,7 @@ keys fall back to DEFAULTS, so old config files keep working after upgrades.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ CONFIG_DIR = Path(GLib.get_user_config_dir()) / "dalme"
 DATA_DIR = Path(GLib.get_user_data_dir()) / "dalme"
 CACHE_DIR = Path(GLib.get_user_cache_dir()) / "dalme"
 THUMB_DIR = CACHE_DIR / "thumbs"
+RECENT_WINDOWS_FILE = CACHE_DIR / "recent_windows.json"
 RUNTIME_DIR = Path(GLib.get_user_runtime_dir()) / "dalme"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 LIBRARY_DB = DATA_DIR / "library.db"
@@ -58,6 +60,12 @@ MODE_CHOICES = [
     ("always", "Always"),
     ("games", "During games"),
 ]
+MATCH_BY_CHOICES = [
+    ("any", "Title, class, or process"),
+    ("title", "Window title"),
+    ("class", "Window class / App ID"),
+    ("process", "Process / command"),
+]
 
 DEFAULTS: dict = {
     "clips_dir": _default_clips_dir(),
@@ -78,6 +86,7 @@ DEFAULTS: dict = {
     # Behaviour
     "start_replay_on_launch": True,
     "organize_by_game": True,
+    "window_rules": [],
     "notify_on_save": True,
     "sound_on_save": True,
     "close_to_background": True,
@@ -87,7 +96,7 @@ DEFAULTS: dict = {
 
 class Config:
     def __init__(self) -> None:
-        self._data: dict = dict(DEFAULTS)
+        self._data: dict = copy.deepcopy(DEFAULTS)
         self._listeners: list = []
         self.load()
 

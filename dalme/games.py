@@ -17,6 +17,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import desktop, rules as rules_mod
+
 # Steam tools that run with their own AppId, never actual games.
 STEAM_TOOL_APPIDS = {
     "0", "7", "228980", "1070560", "1391110", "1628350", "1493710",
@@ -64,8 +66,9 @@ _UNSAFE = re.compile(r'[/\\:*?"<>|\x00-\x1f]')
 @dataclass(frozen=True)
 class Game:
     name: str
-    source: str  # "steam" | "wine"
+    source: str  # "steam" | "wine" | "rule"
     pid: int
+    monitor: str = ""
 
 
 def safe_name(name: str) -> str:
@@ -165,11 +168,107 @@ def _pretty_exe(exe: str) -> str:
     return name or exe
 
 
-def detect_game() -> Game | None:
-    """Return the most likely running game, or None."""
+def list_steam_games() -> list[tuple[str, str]]:
+    """Return installed Steam games as [(appid, name)], sorted by name."""
+    found: dict[str, str] = {}
+    for lib in _steam_libraries():
+        steamapps = lib / "steamapps"
+        try:
+            acfs = list(steamapps.glob("appmanifest_*.acf"))
+        except OSError:
+            continue
+        for acf in acfs:
+            appid = acf.stem.removeprefix("appmanifest_")
+            if not appid.isdigit() or appid in STEAM_TOOL_APPIDS or appid in found:
+                continue
+            try:
+                m = _ACF_NAME.search(acf.read_text(encoding="utf-8", errors="replace"))
+            except OSError:
+                continue
+            if m and m.group(1).strip():
+                found[appid] = m.group(1).strip()
+    return sorted(found.items(), key=lambda x: x[1].lower())
+
+
+def _ppid(pid: int) -> int:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        rparen = stat.rfind(")")
+        if rparen < 0:
+            return 0
+        fields = stat[rparen + 2:].split()
+        return int(fields[1]) if len(fields) > 1 else 0
+    except (OSError, ValueError):
+        return 0
+
+
+def _pid_chain(pid: int, max_depth: int = 8) -> set[int]:
+    chain: set[int] = set()
+    cur = pid
+    for _ in range(max_depth):
+        if cur <= 1 or cur in chain:
+            break
+        chain.add(cur)
+        cur = _ppid(cur)
+    return chain
+
+
+def _window_game(win: desktop.WindowInfo, steam_hits: dict[str, list[int]],
+                 wine_hits: list[tuple[int, str, str]]) -> Game | None:
+    """If `win` belongs to one of the running Steam/Wine games, return that Game."""
+    cls_low = win.wm_class.lower()
+    if cls_low.startswith("steam_app_"):
+        appid = cls_low.removeprefix("steam_app_")
+        if appid and appid not in STEAM_TOOL_APPIDS:
+            name = steam_app_name(appid)
+            if name:
+                return Game(name=name, source="steam", pid=win.pid, monitor=win.monitor)
+
+    if win.pid > 0:
+        win_chain = _pid_chain(win.pid)
+        for appid, pids in steam_hits.items():
+            for p in pids:
+                if p in win_chain or win.pid in _pid_chain(p):
+                    name = steam_app_name(appid)
+                    if name:
+                        return Game(name=name, source="steam", pid=p, monitor=win.monitor)
+        for p, exe, _cmd in wine_hits:
+            if p in win_chain or win.pid in _pid_chain(p):
+                return Game(name=_pretty_exe(exe), source="wine", pid=p, monitor=win.monitor)
+    return None
+
+
+def _override_game(game: Game, active_rules: list[dict],
+                   win: desktop.WindowInfo | None = None,
+                   cmdline: str = "") -> Game:
+    if not active_rules:
+        return game
+    proc = win.process if win else ""
+    cmd = (win.cmdline if win else "") or cmdline
+    for rule in active_rules:
+        if win and rules_mod.rule_matches_window(rule, win):
+            return Game(name=safe_name(rule["folder"]), source="rule", pid=game.pid, monitor=game.monitor)
+        if rules_mod.rule_matches_game(rule, game.name, proc, cmd):
+            return Game(name=safe_name(rule["folder"]), source="rule", pid=game.pid, monitor=game.monitor)
+    return game
+
+
+def detect_game(rules: list[dict] | None = None,
+                windows: list[desktop.WindowInfo] | None = None) -> Game | None:
+    """Return the most likely running game or matched window rule, or None."""
+    active_rules = rules_mod.enabled_rules(rules)
+    if active_rules and windows is None:
+        windows = desktop.list_windows(record_recent=True)
+
+    need_proc_rules = bool(active_rules) and (
+        windows is None or any(r["match_by"] == "process" for r in active_rules)
+    )
     uid = os.getuid()
-    steam_hits: dict[str, int] = {}
-    wine_hits: list[tuple[int, str]] = []
+    my_pid = os.getpid()
+    steam_hits: dict[str, list[int]] = {}
+    wine_hits: list[tuple[int, str, str]] = []
+    user_procs: list[tuple[int, str, str]] = []
+
     for entry in os.scandir("/proc"):
         if not entry.name.isdigit():
             continue
@@ -183,12 +282,20 @@ def detect_game() -> Game | None:
         if not cmdline:
             continue  # kernel thread or gone
 
+        if need_proc_rules and pid != my_pid:
+            parts = [p.decode("utf-8", "replace") for p in cmdline.split(b"\0") if p]
+            if parts:
+                cmd_str = " ".join(parts)
+                proc_name = parts[0].rsplit("/", 1)[-1]
+                if "gpu-screen-recorder" not in proc_name:
+                    user_procs.append((pid, proc_name, cmd_str))
+
         environ = _read(f"/proc/{pid}/environ")
         appid = _env_value(environ, b"SteamAppId") or _env_value(environ, b"STEAM_COMPAT_APP_ID")
         if appid and appid not in STEAM_TOOL_APPIDS:
             # Ignore Steam's own client processes, which never carry an AppId,
             # and the reaper/launch wrappers (they share the game's id anyway).
-            steam_hits.setdefault(appid, pid)
+            steam_hits.setdefault(appid, []).append(pid)
             continue
 
         exe = _exe_from_cmdline(cmdline)
@@ -198,16 +305,55 @@ def detect_game() -> Game | None:
                 continue
             if "crash" in low or "setup" in low or "install" in low:
                 continue
-            wine_hits.append((pid, exe))
+            cmd_str = " ".join(p.decode("utf-8", "replace") for p in cmdline.split(b"\0") if p)
+            wine_hits.append((pid, exe, cmd_str))
 
-    for appid, pid in steam_hits.items():
+    # 1 & 2. Check active/focused window first when rules are configured.
+    if active_rules and windows is not None:
+        non_dalme = [w for w in windows if not w.is_dalme]
+        active_win = next((w for w in non_dalme if w.focused), None)
+        if active_win is None and any(w.is_dalme and w.focused for w in windows) and non_dalme:
+            # User clicked "Save Clip" inside Dalme: treat the previously focused window as active.
+            if non_dalme[0].focus_order < 9999:
+                active_win = non_dalme[0]
+
+        if active_win is not None:
+            for rule in active_rules:
+                if rules_mod.rule_matches_window(rule, active_win):
+                    return Game(name=safe_name(rule["folder"]), source="rule",
+                                pid=active_win.pid, monitor=active_win.monitor)
+            focused_game = _window_game(active_win, steam_hits, wine_hits)
+            if focused_game is not None:
+                return _override_game(focused_game, active_rules, win=active_win)
+
+        # 3. Any other open window matching a rule (ordered by focus recency).
+        for w in non_dalme:
+            if w is active_win:
+                continue
+            for rule in active_rules:
+                if rules_mod.rule_matches_window(rule, w):
+                    return Game(name=safe_name(rule["folder"]), source="rule",
+                                pid=w.pid, monitor=w.monitor)
+
+    # 4. /proc fallback for desktops without window listing, or explicit process rules.
+    if need_proc_rules:
+        proc_rules = active_rules if windows is None else [r for r in active_rules if r["match_by"] == "process"]
+        for rule in proc_rules:
+            for pid, proc_name, cmd_str in user_procs:
+                if rules_mod.rule_matches_proc(rule, proc_name, cmd_str):
+                    return Game(name=safe_name(rule["folder"]), source="rule", pid=pid)
+
+    # 5. Running Steam / Wine games (also allowing rules to rename their folder).
+    for appid, pids in steam_hits.items():
         name = steam_app_name(appid)
         if name:
-            return Game(name=name, source="steam", pid=pid)
+            g = Game(name=name, source="steam", pid=pids[0])
+            return _override_game(g, active_rules)
     if wine_hits:
         # The newest exe process is usually the game rather than its launcher.
-        pid, exe = max(wine_hits)
-        return Game(name=_pretty_exe(exe), source="wine", pid=pid)
+        pid, exe, cmd_str = max(wine_hits, key=lambda x: x[0])
+        g = Game(name=_pretty_exe(exe), source="wine", pid=pid)
+        return _override_game(g, active_rules, cmdline=cmd_str)
     return None
 
 
